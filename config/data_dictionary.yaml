@@ -1,0 +1,182 @@
+# Data dictionary for the Synthea CSV export loaded into Snowflake (schema RAW).
+# This file is the retrieval corpus for the assistant: every table, column and
+# business definition below becomes one or more chunks the model sees as context.
+# When a failure traces back to an ambiguous field, fix it HERE first.
+
+snapshot_date: "2025-01-01"   # "today" for age / "current" questions; keeps answers reproducible
+
+tables:
+  - name: PATIENTS
+    description: One row per synthetic patient, with demographics and lifetime healthcare cost totals.
+    grain: one row per patient
+    primary_key: ID
+    columns:
+      - {name: ID, type: VARCHAR, description: "Patient UUID. Joined from PATIENT in every clinical table."}
+      - {name: BIRTHDATE, type: DATE, description: "Date of birth."}
+      - {name: DEATHDATE, type: DATE, description: "Date of death; NULL if the patient is alive. Living patients are those with DEATHDATE IS NULL."}
+      - {name: FIRST, type: VARCHAR, description: "First name (synthetic)."}
+      - {name: LAST, type: VARCHAR, description: "Last name (synthetic)."}
+      - {name: MARITAL, type: VARCHAR, description: "Marital status code: M = married, S = single, D = divorced, W = widowed; NULL for minors."}
+      - {name: RACE, type: VARCHAR, description: "Race, lowercase: white, black, asian, native, hawaiian, other."}
+      - {name: ETHNICITY, type: VARCHAR, description: "Ethnicity, lowercase: hispanic or nonhispanic."}
+      - {name: GENDER, type: VARCHAR, description: "Sex recorded as a single letter: M or F. 'men'/'male' = 'M', 'women'/'female' = 'F'."}
+      - {name: CITY, type: VARCHAR, description: "City of residence."}
+      - {name: STATE, type: VARCHAR, description: "State of residence, full name (e.g. Massachusetts)."}
+      - {name: COUNTY, type: VARCHAR, description: "County of residence, e.g. 'Suffolk County'."}
+      - {name: ZIP, type: VARCHAR, description: "ZIP code; may be NULL."}
+      - {name: HEALTHCARE_EXPENSES, type: NUMBER, description: "Lifetime cost of healthcare paid by the patient, in USD."}
+      - {name: HEALTHCARE_COVERAGE, type: NUMBER, description: "Lifetime cost of healthcare covered by payers, in USD."}
+      - {name: INCOME, type: NUMBER, description: "Annual household income in USD."}
+
+  - name: ENCOUNTERS
+    description: One row per healthcare visit (wellness, ambulatory, emergency, inpatient, etc.).
+    grain: one row per encounter
+    primary_key: ID
+    columns:
+      - {name: ID, type: VARCHAR, description: "Encounter UUID. Joined from ENCOUNTER in clinical tables."}
+      - {name: START, type: TIMESTAMP, description: "Encounter start time. Use this for 'visit date' and for date-range filters on visits."}
+      - {name: STOP, type: TIMESTAMP, description: "Encounter end time. Length of stay = DATEDIFF(day, START, STOP)."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ORGANIZATION, type: VARCHAR, description: "FK to ORGANIZATIONS.ID (facility)."}
+      - {name: PROVIDER, type: VARCHAR, description: "FK to PROVIDERS.ID (clinician)."}
+      - {name: ENCOUNTERCLASS, type: VARCHAR, description: "Visit type, lowercase: wellness, ambulatory, outpatient, emergency, inpatient, urgentcare. 'ER visit' = 'emergency'; 'hospitalization'/'admission' = 'inpatient'."}
+      - {name: CODE, type: VARCHAR, description: "SNOMED-CT code of the encounter type."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Encounter type description."}
+      - {name: BASE_ENCOUNTER_COST, type: NUMBER, description: "Base cost of the encounter itself in USD, excluding medications and procedures."}
+      - {name: TOTAL_CLAIM_COST, type: NUMBER, description: "Total claim cost of the encounter in USD, including line items. Use this for 'cost of a visit'."}
+      - {name: PAYER_COVERAGE, type: NUMBER, description: "Amount of TOTAL_CLAIM_COST covered by the payer, USD."}
+      - {name: REASONCODE, type: VARCHAR, description: "SNOMED-CT code of the diagnosis that prompted the visit; often NULL."}
+      - {name: REASONDESCRIPTION, type: VARCHAR, description: "Description of REASONCODE."}
+
+  - name: CONDITIONS
+    description: Diagnoses. One row per condition onset per patient; a chronic condition has STOP NULL.
+    grain: one row per condition episode
+    columns:
+      - {name: START, type: DATE, description: "Onset date of the condition (diagnosis date)."}
+      - {name: STOP, type: DATE, description: "Resolution date; NULL means the condition is still active."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID where it was diagnosed."}
+      - {name: CODE, type: VARCHAR, description: "SNOMED-CT code. Common: 44054006 Diabetes mellitus type 2; 15777000 Prediabetes; 59621000 Essential hypertension; 195662009 Acute viral pharyngitis; 444814009 Viral sinusitis; 10509002 Acute bronchitis; 162864005 Body mass index 30+ - obesity; 40055000 Chronic sinusitis; 233678006 Childhood asthma."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Human-readable condition name, e.g. 'Diabetes mellitus type 2 (disorder)'. Prefer filtering on CODE; DESCRIPTION wording can vary."}
+
+  - name: MEDICATIONS
+    description: Medication orders/prescriptions. One row per prescription episode.
+    grain: one row per medication order
+    columns:
+      - {name: START, type: TIMESTAMP, description: "Prescription start."}
+      - {name: STOP, type: TIMESTAMP, description: "Prescription end; NULL means currently active."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID."}
+      - {name: CODE, type: VARCHAR, description: "RxNorm code."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Drug name and strength, e.g. '24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet'. To match a drug by ingredient use ILIKE '%metformin%'."}
+      - {name: BASE_COST, type: NUMBER, description: "Cost of one dispense, USD."}
+      - {name: DISPENSES, type: NUMBER, description: "Number of times the prescription was dispensed."}
+      - {name: TOTALCOST, type: NUMBER, description: "Total cost across all dispenses, USD. Use for 'medication spend'."}
+      - {name: REASONCODE, type: VARCHAR, description: "SNOMED code of the condition being treated."}
+      - {name: REASONDESCRIPTION, type: VARCHAR, description: "Description of REASONCODE."}
+
+  - name: OBSERVATIONS
+    description: Vitals and lab results (LOINC coded). VALUE is stored as text.
+    grain: one row per observation
+    columns:
+      - {name: DATE, type: TIMESTAMP, description: "When the observation was recorded."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID."}
+      - {name: CATEGORY, type: VARCHAR, description: "vital-signs, laboratory, survey, etc."}
+      - {name: CODE, type: VARCHAR, description: "LOINC code. Common: 39156-5 Body mass index (BMI); 8480-6 Systolic blood pressure; 8462-4 Diastolic blood pressure; 4548-4 Hemoglobin A1c; 29463-7 Body weight; 8302-2 Body height."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Observation name."}
+      - {name: VALUE, type: VARCHAR, description: "Result value AS TEXT. Always TRY_CAST(VALUE AS FLOAT) before averaging or comparing numerically."}
+      - {name: UNITS, type: VARCHAR, description: "Units, e.g. kg/m2, mm[Hg], %."}
+      - {name: TYPE, type: VARCHAR, description: "numeric or text."}
+
+  - name: PROCEDURES
+    description: Procedures performed during encounters.
+    grain: one row per procedure
+    columns:
+      - {name: START, type: TIMESTAMP, description: "Procedure start."}
+      - {name: STOP, type: TIMESTAMP, description: "Procedure end."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID."}
+      - {name: CODE, type: VARCHAR, description: "SNOMED-CT procedure code."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Procedure name."}
+      - {name: BASE_COST, type: NUMBER, description: "Procedure cost, USD."}
+      - {name: REASONCODE, type: VARCHAR, description: "SNOMED code of the reason."}
+      - {name: REASONDESCRIPTION, type: VARCHAR, description: "Description of REASONCODE."}
+
+  - name: IMMUNIZATIONS
+    description: Vaccines administered (CVX coded).
+    grain: one row per dose
+    columns:
+      - {name: DATE, type: TIMESTAMP, description: "Date the dose was given."}
+      - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
+      - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID."}
+      - {name: CODE, type: VARCHAR, description: "CVX code. Common: 140 seasonal influenza; 208 COVID-19 mRNA; 113 Td (adult); 133 pneumococcal conjugate PCV13."}
+      - {name: DESCRIPTION, type: VARCHAR, description: "Vaccine name."}
+      - {name: BASE_COST, type: NUMBER, description: "Cost of the dose, USD."}
+
+  - name: PROVIDERS
+    description: Clinicians.
+    grain: one row per provider
+    primary_key: ID
+    columns:
+      - {name: ID, type: VARCHAR, description: "Provider UUID; ENCOUNTERS.PROVIDER references it."}
+      - {name: ORGANIZATION, type: VARCHAR, description: "FK to ORGANIZATIONS.ID."}
+      - {name: NAME, type: VARCHAR, description: "Provider name (synthetic)."}
+      - {name: GENDER, type: VARCHAR, description: "M or F."}
+      - {name: SPECIALITY, type: VARCHAR, description: "Specialty (note Synthea's spelling SPECIALITY), uppercase, e.g. GENERAL PRACTICE, CARDIOLOGY."}
+      - {name: STATE, type: VARCHAR, description: "State."}
+
+  - name: ORGANIZATIONS
+    description: Healthcare facilities.
+    grain: one row per organization
+    primary_key: ID
+    columns:
+      - {name: ID, type: VARCHAR, description: "Organization UUID."}
+      - {name: NAME, type: VARCHAR, description: "Facility name."}
+      - {name: CITY, type: VARCHAR, description: "City."}
+      - {name: STATE, type: VARCHAR, description: "State."}
+      - {name: REVENUE, type: NUMBER, description: "Total revenue, USD."}
+      - {name: UTILIZATION, type: NUMBER, description: "Number of encounters at this facility."}
+
+joins:
+  - "PATIENTS.ID = ENCOUNTERS.PATIENT"
+  - "PATIENTS.ID = CONDITIONS.PATIENT"
+  - "PATIENTS.ID = MEDICATIONS.PATIENT"
+  - "PATIENTS.ID = OBSERVATIONS.PATIENT"
+  - "PATIENTS.ID = PROCEDURES.PATIENT"
+  - "PATIENTS.ID = IMMUNIZATIONS.PATIENT"
+  - "ENCOUNTERS.ID = CONDITIONS.ENCOUNTER (also MEDICATIONS, OBSERVATIONS, PROCEDURES, IMMUNIZATIONS)"
+  - "ENCOUNTERS.PROVIDER = PROVIDERS.ID"
+  - "ENCOUNTERS.ORGANIZATION = ORGANIZATIONS.ID"
+
+# Business definitions. These resolve ambiguous wording; most were added after an
+# evaluation failure traced to a term the schema alone did not pin down.
+definitions:
+  - term: age
+    definition: "Age in whole years as of the snapshot date 2025-01-01, or at DEATHDATE for deceased patients: FLOOR(DATEDIFF(day, BIRTHDATE, COALESCE(DEATHDATE, DATE '2025-01-01')) / 365.25). Do not use DATEDIFF('year', ...): it counts calendar-year boundaries, not birthdays."
+  - term: living patient / alive / current patient
+    definition: "PATIENTS.DEATHDATE IS NULL. 'Patients' without qualification means all patients, living and deceased."
+  - term: active condition / currently has
+    definition: "CONDITIONS.STOP IS NULL. 'Ever diagnosed with' means any row for the code regardless of STOP."
+  - term: diabetic patient
+    definition: "Patient with any CONDITIONS row CODE = '44054006' (type 2 diabetes). Prediabetes (15777000) is NOT diabetes."
+  - term: hypertensive patient
+    definition: "Patient with any CONDITIONS row CODE = '59621000' (Essential hypertension)."
+  - term: count patients vs count rows
+    definition: "Questions asking 'how many patients' need COUNT(DISTINCT PATIENT); clinical tables have many rows per patient."
+  - term: visit / encounter in a period
+    definition: "Filter on ENCOUNTERS.START. For a calendar year use START >= 'YYYY-01-01' AND START < 'YYYY+1-01-01' (half-open range) rather than YEAR(START) so the predicate can use pruning, and never BETWEEN on timestamps (it drops most of the last day)."
+  - term: condition diagnosed during a visit / date-range joins
+    definition: "Join CONDITIONS to ENCOUNTERS on CONDITIONS.ENCOUNTER = ENCOUNTERS.ID, not on PATIENT plus overlapping dates; joining on PATIENT alone multiplies rows."
+  - term: readmission
+    definition: "An inpatient encounter that STARTs within 30 days after the STOP of a previous inpatient encounter for the same patient."
+  - term: cost of care / spend
+    definition: "Encounter cost = ENCOUNTERS.TOTAL_CLAIM_COST. Medication spend = MEDICATIONS.TOTALCOST. Out-of-pocket for an encounter = TOTAL_CLAIM_COST - PAYER_COVERAGE."
+  - term: BMI / obese
+    definition: "BMI is OBSERVATIONS CODE '39156-5'; obese means BMI >= 30. Use the patient's most recent BMI observation when the question is about the patient's current status."
+  - term: latest / most recent value
+    definition: "Use QUALIFY ROW_NUMBER() OVER (PARTITION BY PATIENT ORDER BY DATE DESC) = 1 on OBSERVATIONS."
+  - term: flu shot
+    definition: "IMMUNIZATIONS CODE = '140' (seasonal influenza)."
+  - term: length of stay
+    definition: "DATEDIFF(day, START, STOP) on ENCOUNTERS, inpatient class only unless stated otherwise."

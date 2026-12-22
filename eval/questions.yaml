@@ -1,0 +1,369 @@
+# Evaluation set: 45 plain-language questions, each with reference SQL (Snowflake
+# dialect) and a pass criterion. The reference SQL is the ground truth: the runner
+# executes it and the generated SQL against the same database and compares results.
+#
+# match:
+#   scalar     first cell of first row must match
+#   unordered  same multiset of rows (extra columns in the generated result are
+#              ignored if every reference column can be matched to one)
+#   ordered    same rows in the same order (only where order is the answer)
+# tolerance:   relative tolerance for numbers (default 0.01 = 1%)
+# risk:        the failure mode the question is designed to probe
+
+questions:
+  # ---------------- demographics ----------------
+  - id: Q01
+    category: demographics
+    question: How many patients are in the dataset?
+    reference_sql: SELECT COUNT(*) AS n FROM PATIENTS
+    match: scalar
+  - id: Q02
+    category: demographics
+    question: How many patients are still alive?
+    reference_sql: SELECT COUNT(*) AS n FROM PATIENTS WHERE DEATHDATE IS NULL
+    match: scalar
+    risk: definition (living)
+  - id: Q03
+    category: demographics
+    question: How many patients are there of each gender?
+    reference_sql: SELECT GENDER, COUNT(*) AS n FROM PATIENTS GROUP BY GENDER
+    match: unordered
+  - id: Q04
+    category: demographics
+    question: What is the average age of living patients?
+    reference_sql: |
+      SELECT ROUND(AVG(FLOOR(DATEDIFF(day, BIRTHDATE, DATE '2025-01-01') / 365.25)), 2) AS avg_age
+      FROM PATIENTS WHERE DEATHDATE IS NULL
+    match: scalar
+    tolerance: 0.01
+    risk: definition (age, snapshot date)
+  - id: Q05
+    category: demographics
+    question: How many living patients are 65 or older?
+    reference_sql: |
+      SELECT COUNT(*) AS n FROM PATIENTS
+      WHERE DEATHDATE IS NULL AND FLOOR(DATEDIFF(day, BIRTHDATE, DATE '2025-01-01') / 365.25) >= 65
+    match: scalar
+    risk: definition (age)
+  - id: Q06
+    category: demographics
+    question: Break down the patient count by race.
+    reference_sql: SELECT RACE, COUNT(*) AS n FROM PATIENTS GROUP BY RACE
+    match: unordered
+  - id: Q07
+    category: demographics
+    question: Which city has the most patients?
+    reference_sql: |
+      SELECT CITY FROM PATIENTS GROUP BY CITY ORDER BY COUNT(*) DESC, CITY LIMIT 1
+    match: scalar
+  - id: Q08
+    category: demographics
+    question: What percentage of patients are Hispanic?
+    reference_sql: |
+      SELECT ROUND(100.0 * SUM(CASE WHEN ETHNICITY = 'hispanic' THEN 1 ELSE 0 END) / COUNT(*), 2) AS pct
+      FROM PATIENTS
+    match: scalar
+  - id: Q09
+    category: demographics
+    question: What is the average household income by county?
+    reference_sql: SELECT COUNTY, ROUND(AVG(INCOME), 2) AS avg_income FROM PATIENTS GROUP BY COUNTY
+    match: unordered
+
+  # ---------------- encounters ----------------
+  - id: Q10
+    category: encounters
+    question: How many encounters happened in 2023?
+    reference_sql: |
+      SELECT COUNT(*) AS n FROM ENCOUNTERS
+      WHERE START >= '2023-01-01' AND START < '2024-01-01'
+    match: scalar
+    risk: date range
+  - id: Q11
+    category: encounters
+    question: How many encounters are there of each encounter class?
+    reference_sql: SELECT ENCOUNTERCLASS, COUNT(*) AS n FROM ENCOUNTERS GROUP BY ENCOUNTERCLASS
+    match: unordered
+  - id: Q12
+    category: encounters
+    question: How many ER visits were there in 2022?
+    reference_sql: |
+      SELECT COUNT(*) AS n FROM ENCOUNTERS
+      WHERE ENCOUNTERCLASS = 'emergency' AND START >= '2022-01-01' AND START < '2023-01-01'
+    match: scalar
+    risk: vocabulary (ER -> emergency), date range
+  - id: Q13
+    category: encounters
+    question: How many patients have been hospitalized at least once?
+    reference_sql: SELECT COUNT(DISTINCT PATIENT) AS n FROM ENCOUNTERS WHERE ENCOUNTERCLASS = 'inpatient'
+    match: scalar
+    risk: distinct patients vs rows; vocabulary
+  - id: Q14
+    category: encounters
+    question: What is the average length of stay in days for inpatient encounters?
+    reference_sql: |
+      SELECT ROUND(AVG(DATEDIFF(day, START, STOP)), 2) AS avg_los
+      FROM ENCOUNTERS WHERE ENCOUNTERCLASS = 'inpatient'
+    match: scalar
+    risk: definition (length of stay)
+  - id: Q15
+    category: encounters
+    question: Show the number of encounters per month in 2024.
+    reference_sql: |
+      SELECT DATE_TRUNC('month', START) AS month, COUNT(*) AS n FROM ENCOUNTERS
+      WHERE START >= '2024-01-01' AND START < '2025-01-01'
+      GROUP BY 1 ORDER BY 1
+    match: ordered
+    risk: date range, month bucketing
+  - id: Q16
+    category: encounters
+    question: Which provider saw the most encounters?
+    reference_sql: |
+      SELECT p.NAME FROM ENCOUNTERS e JOIN PROVIDERS p ON e.PROVIDER = p.ID
+      GROUP BY p.NAME ORDER BY COUNT(*) DESC, p.NAME LIMIT 1
+    match: scalar
+  - id: Q17
+    category: encounters
+    question: How many encounters did each facility have?
+    reference_sql: |
+      SELECT o.NAME, COUNT(*) AS n FROM ENCOUNTERS e JOIN ORGANIZATIONS o ON e.ORGANIZATION = o.ID
+      GROUP BY o.NAME
+    match: unordered
+    risk: vocabulary (facility -> organization)
+
+  # ---------------- conditions ----------------
+  - id: Q18
+    category: conditions
+    question: How many patients have ever been diagnosed with type 2 diabetes?
+    reference_sql: SELECT COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS WHERE CODE = '44054006'
+    match: scalar
+    risk: distinct patients; code vs description
+  - id: Q19
+    category: conditions
+    question: How many patients currently have hypertension?
+    reference_sql: |
+      SELECT COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS WHERE CODE = '59621000' AND STOP IS NULL
+    match: scalar
+    risk: definition (active condition)
+  - id: Q20
+    category: conditions
+    question: What are the 5 most common conditions by number of patients?
+    reference_sql: |
+      SELECT DESCRIPTION, COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS
+      GROUP BY DESCRIPTION ORDER BY n DESC, DESCRIPTION LIMIT 5
+    match: unordered
+    risk: distinct patients vs rows
+  - id: Q21
+    category: conditions
+    question: What percentage of diabetic patients also have hypertension?
+    reference_sql: |
+      WITH d AS (SELECT DISTINCT PATIENT FROM CONDITIONS WHERE CODE = '44054006'),
+           h AS (SELECT DISTINCT PATIENT FROM CONDITIONS WHERE CODE = '59621000')
+      SELECT ROUND(100.0 * COUNT(h.PATIENT) / COUNT(*), 2) AS pct
+      FROM d LEFT JOIN h ON d.PATIENT = h.PATIENT
+    match: scalar
+    risk: definition (diabetic, hypertensive); denominator
+  - id: Q22
+    category: conditions
+    question: How many patients have prediabetes but have never been diagnosed with diabetes?
+    reference_sql: |
+      SELECT COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS
+      WHERE CODE = '15777000'
+        AND PATIENT NOT IN (SELECT PATIENT FROM CONDITIONS WHERE CODE = '44054006')
+    match: scalar
+    risk: definition (prediabetes is not diabetes)
+  - id: Q23
+    category: conditions
+    question: How many new type 2 diabetes diagnoses were there each year?
+    reference_sql: |
+      SELECT YEAR(START) AS yr, COUNT(*) AS n FROM CONDITIONS WHERE CODE = '44054006'
+      GROUP BY 1 ORDER BY 1
+    match: unordered
+  - id: Q24
+    category: conditions
+    question: What is the average age at diagnosis of type 2 diabetes?
+    reference_sql: |
+      SELECT ROUND(AVG(FLOOR(DATEDIFF(day, p.BIRTHDATE, c.START) / 365.25)), 2) AS avg_age
+      FROM CONDITIONS c JOIN PATIENTS p ON c.PATIENT = p.ID
+      WHERE c.CODE = '44054006'
+    match: scalar
+    tolerance: 0.02
+    risk: definition (age at an event, not today)
+
+  # ---------------- medications ----------------
+  - id: Q25
+    category: medications
+    question: How many patients are currently taking metformin?
+    reference_sql: |
+      SELECT COUNT(DISTINCT PATIENT) AS n FROM MEDICATIONS
+      WHERE DESCRIPTION ILIKE '%metformin%' AND STOP IS NULL
+    match: scalar
+    risk: definition (current = STOP IS NULL)
+  - id: Q26
+    category: medications
+    question: What is the total medication spend for each drug?
+    reference_sql: |
+      SELECT DESCRIPTION, ROUND(SUM(TOTALCOST), 2) AS spend FROM MEDICATIONS GROUP BY DESCRIPTION
+    match: unordered
+    risk: TOTALCOST vs BASE_COST
+  - id: Q27
+    category: medications
+    question: Which medication has been prescribed to the most patients?
+    reference_sql: |
+      SELECT DESCRIPTION FROM MEDICATIONS GROUP BY DESCRIPTION
+      ORDER BY COUNT(DISTINCT PATIENT) DESC, DESCRIPTION LIMIT 1
+    match: scalar
+  - id: Q28
+    category: medications
+    question: How many diabetic patients have never been prescribed metformin?
+    reference_sql: |
+      SELECT COUNT(DISTINCT c.PATIENT) AS n FROM CONDITIONS c
+      WHERE c.CODE = '44054006'
+        AND c.PATIENT NOT IN (SELECT PATIENT FROM MEDICATIONS WHERE DESCRIPTION ILIKE '%metformin%')
+    match: scalar
+  - id: Q29
+    category: medications
+    question: What is the average number of dispenses per lisinopril prescription?
+    reference_sql: |
+      SELECT ROUND(AVG(DISPENSES), 2) AS avg_dispenses FROM MEDICATIONS WHERE DESCRIPTION ILIKE '%lisinopril%'
+    match: scalar
+
+  # ---------------- observations ----------------
+  - id: Q30
+    category: observations
+    question: What is the average BMI across all BMI measurements?
+    reference_sql: |
+      SELECT ROUND(AVG(TRY_CAST(VALUE AS FLOAT)), 2) AS avg_bmi FROM OBSERVATIONS WHERE CODE = '39156-5'
+    match: scalar
+    risk: VALUE stored as text
+  - id: Q31
+    category: observations
+    question: How many patients are currently obese based on their most recent BMI?
+    reference_sql: |
+      WITH latest AS (
+        SELECT PATIENT, TRY_CAST(VALUE AS FLOAT) AS bmi FROM OBSERVATIONS WHERE CODE = '39156-5'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY PATIENT ORDER BY DATE DESC) = 1
+      )
+      SELECT COUNT(*) AS n FROM latest WHERE bmi >= 30
+    match: scalar
+    risk: latest value per patient
+  - id: Q32
+    category: observations
+    question: What is the average most recent HbA1c among diabetic patients?
+    reference_sql: |
+      WITH latest AS (
+        SELECT PATIENT, TRY_CAST(VALUE AS FLOAT) AS a1c FROM OBSERVATIONS WHERE CODE = '4548-4'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY PATIENT ORDER BY DATE DESC) = 1
+      )
+      SELECT ROUND(AVG(a1c), 2) AS avg_a1c FROM latest
+      WHERE PATIENT IN (SELECT PATIENT FROM CONDITIONS WHERE CODE = '44054006')
+    match: scalar
+    risk: latest value per patient; cohort filter
+  - id: Q33
+    category: observations
+    question: What is the average systolic blood pressure by gender?
+    reference_sql: |
+      SELECT p.GENDER, ROUND(AVG(TRY_CAST(o.VALUE AS FLOAT)), 2) AS avg_sbp
+      FROM OBSERVATIONS o JOIN PATIENTS p ON o.PATIENT = p.ID
+      WHERE o.CODE = '8480-6' GROUP BY p.GENDER
+    match: unordered
+  - id: Q34
+    category: observations
+    question: How many patients had a systolic reading of 140 or higher in 2023?
+    reference_sql: |
+      SELECT COUNT(DISTINCT PATIENT) AS n FROM OBSERVATIONS
+      WHERE CODE = '8480-6' AND TRY_CAST(VALUE AS FLOAT) >= 140
+        AND DATE >= '2023-01-01' AND DATE < '2024-01-01'
+    match: scalar
+    risk: date range on OBSERVATIONS.DATE
+  - id: Q35
+    category: observations
+    question: What is the average most recent BMI of hypertensive patients?
+    reference_sql: |
+      WITH latest AS (
+        SELECT PATIENT, TRY_CAST(VALUE AS FLOAT) AS bmi FROM OBSERVATIONS WHERE CODE = '39156-5'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY PATIENT ORDER BY DATE DESC) = 1
+      )
+      SELECT ROUND(AVG(bmi), 2) AS avg_bmi FROM latest
+      WHERE PATIENT IN (SELECT PATIENT FROM CONDITIONS WHERE CODE = '59621000')
+    match: scalar
+
+  # ---------------- immunizations & procedures ----------------
+  - id: Q36
+    category: immunizations
+    question: How many patients got a flu shot in 2024?
+    reference_sql: |
+      SELECT COUNT(DISTINCT PATIENT) AS n FROM IMMUNIZATIONS
+      WHERE CODE = '140' AND DATE >= '2024-01-01' AND DATE < '2025-01-01'
+    match: scalar
+    risk: vocabulary (flu shot -> CVX 140)
+  - id: Q37
+    category: immunizations
+    question: How many COVID-19 vaccine doses have been given in total?
+    reference_sql: SELECT COUNT(*) AS n FROM IMMUNIZATIONS WHERE CODE = '208'
+    match: scalar
+  - id: Q38
+    category: procedures
+    question: What is the most frequently performed procedure?
+    reference_sql: |
+      SELECT DESCRIPTION FROM PROCEDURES GROUP BY DESCRIPTION ORDER BY COUNT(*) DESC, DESCRIPTION LIMIT 1
+    match: scalar
+  - id: Q39
+    category: procedures
+    question: What was the total procedure cost each year?
+    reference_sql: |
+      SELECT YEAR(START) AS yr, ROUND(SUM(BASE_COST), 2) AS total_cost FROM PROCEDURES GROUP BY 1
+    match: unordered
+
+  # ---------------- cost ----------------
+  - id: Q40
+    category: cost
+    question: What was the total claim cost of all ER visits in 2023?
+    reference_sql: |
+      SELECT ROUND(SUM(TOTAL_CLAIM_COST), 2) AS total FROM ENCOUNTERS
+      WHERE ENCOUNTERCLASS = 'emergency' AND START >= '2023-01-01' AND START < '2024-01-01'
+    match: scalar
+    risk: date range; cost column choice
+  - id: Q41
+    category: cost
+    question: What is the average out-of-pocket cost per inpatient encounter?
+    reference_sql: |
+      SELECT ROUND(AVG(TOTAL_CLAIM_COST - PAYER_COVERAGE), 2) AS avg_oop
+      FROM ENCOUNTERS WHERE ENCOUNTERCLASS = 'inpatient'
+    match: scalar
+    risk: definition (out-of-pocket)
+  - id: Q42
+    category: cost
+    question: Which facility has the highest total claim cost?
+    reference_sql: |
+      SELECT o.NAME FROM ENCOUNTERS e JOIN ORGANIZATIONS o ON e.ORGANIZATION = o.ID
+      GROUP BY o.NAME ORDER BY SUM(e.TOTAL_CLAIM_COST) DESC LIMIT 1
+    match: scalar
+  - id: Q43
+    category: cost
+    question: What is the average total claim cost per encounter for each encounter class?
+    reference_sql: |
+      SELECT ENCOUNTERCLASS, ROUND(AVG(TOTAL_CLAIM_COST), 2) AS avg_cost FROM ENCOUNTERS GROUP BY ENCOUNTERCLASS
+    match: unordered
+
+  # ---------------- multi-step / date-range joins ----------------
+  - id: Q44
+    category: date_range_join
+    question: How many inpatient readmissions within 30 days were there?
+    reference_sql: |
+      WITH ip AS (
+        SELECT PATIENT, START,
+               LAG(STOP) OVER (PARTITION BY PATIENT ORDER BY START) AS prev_stop
+        FROM ENCOUNTERS WHERE ENCOUNTERCLASS = 'inpatient'
+      )
+      SELECT COUNT(*) AS n FROM ip
+      WHERE prev_stop IS NOT NULL AND START <= DATEADD(day, 30, prev_stop)
+    match: scalar
+    risk: definition (readmission); window over date ranges
+  - id: Q45
+    category: date_range_join
+    question: How many conditions were diagnosed during emergency visits in 2023?
+    reference_sql: |
+      SELECT COUNT(*) AS n FROM CONDITIONS c JOIN ENCOUNTERS e ON c.ENCOUNTER = e.ID
+      WHERE e.ENCOUNTERCLASS = 'emergency' AND e.START >= '2023-01-01' AND e.START < '2024-01-01'
+    match: scalar
+    risk: join on ENCOUNTER id, not PATIENT + dates
