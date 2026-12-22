@@ -35,6 +35,7 @@ class DuckDBBackend:
         import duckdb
 
         self.con = duckdb.connect(str(path), read_only=read_only)
+        self.con.execute("SET TimeZone = 'UTC'")
 
     @staticmethod
     def to_duckdb(sql: str) -> str:

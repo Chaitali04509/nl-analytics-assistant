@@ -27,12 +27,18 @@ def load_duckdb(csv_dir: Path, out: Path) -> None:
 
     out.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(out))
+    con.execute("SET TimeZone = 'UTC'")  # Synthea timestamps are UTC ('...Z')
     for t in TABLES:
         f = csv_dir / f"{t}.csv"
         if not f.exists():
             print(f"skip {t}: {f} not found")
             continue
         con.execute(f"CREATE OR REPLACE TABLE {t.upper()} AS SELECT * FROM read_csv_auto(?, header=true)", [str(f)])
+        # codes are identifiers, not numbers: keep them text, as the dictionary says
+        cols = {r[0] for r in con.execute(f"DESCRIBE {t.upper()}").fetchall()}
+        for c in ("CODE", "REASONCODE"):
+            if c in cols:
+                con.execute(f"ALTER TABLE {t.upper()} ALTER {c} TYPE VARCHAR")
         print(f"{t.upper():15s} {con.execute(f'SELECT COUNT(*) FROM {t.upper()}').fetchone()[0]:>10,}")
     con.close()
 

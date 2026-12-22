@@ -35,7 +35,7 @@ ENC_CODES = {
 }
 CHRONIC = [  # code, description, probability, min_age
     ("44054006", "Diabetes mellitus type 2 (disorder)", 0.12, 30),
-    ("15777000", "Prediabetes (finding)", 0.18, 25),
+    ("714628002", "Prediabetes (finding)", 0.18, 25),
     ("59621000", "Essential hypertension (disorder)", 0.25, 30),
     ("162864005", "Body mass index 30+ - obesity (finding)", 0.18, 18),
     ("233678006", "Childhood asthma (disorder)", 0.10, 0),
@@ -140,7 +140,7 @@ def build(out: Path, n_patients: int = 300, seed: int = 7) -> Path:
                     continue
                 e = rng.choice(pat_encs)
                 stop = None
-                if code in ("15777000", "233678006") and rng.random() < 0.3:
+                if code in ("714628002", "233678006") and rng.random() < 0.3:
                     stop = (e[1] + timedelta(days=rng.randint(200, 1500))).date()
                 conditions.append([e[1].date(), stop, pid, e[0], code, desc])
                 chronic_codes.add(code)
@@ -149,6 +149,10 @@ def build(out: Path, n_patients: int = 300, seed: int = 7) -> Path:
                     disp = rng.randint(6, 60)
                     mstop = None if rng.random() < 0.7 else e[1] + timedelta(days=disp * 30)
                     meds.append([e[1], mstop, pid, e[0], rx, rdesc, cost, disp, round(cost * disp, 2), code, desc])
+        # social / administrative entries, as in real Synthea exports
+        if age_now >= 18:
+            e = rng.choice(pat_encs)
+            conditions.append([e[1].date(), None, pid, e[0], "314529007", "Medication review due (situation)"])
         # acute conditions on ambulatory / urgent care visits
         for e in pat_encs:
             if e[3] in ("ambulatory", "urgentcare", "emergency") and rng.random() < 0.5:

@@ -42,4 +42,9 @@ Add an entry each time a fix changes the pass rate. Copy the numbers from
 
 | Date | Run IDs | Root cause | Change | Questions fixed | Regressions |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-12-22 | reference self-check on a real Synthea export (1,136 patients, seed 42) | `reference-bug` | Prediabetes is SNOMED 714628002 in current Synthea, not 15777000. The old code made Q22 return 0 on real data while passing on the fixture. Fixed in the dictionary, Q22 and the fixture | Q22 (reference) | none |
+| 2026-12-22 | same | `ambiguous-definition` | Real CONDITIONS rows include social and administrative entries ('Medication review due (situation)', employment findings) that top any "most common conditions" ranking. Added a definition (rank only `(disorder)` rows) and updated Q20 | Q20 (reference) | none |
+| 2026-12-22 | same | data loading | Real export has 4 extra encounter classes (virtual, home, snf, hospice), codes inferred as integers and timestamps shifted to local time. Dictionary updated; loader keeps codes as text and the DuckDB session uses UTC | — | none |
+
+Lesson from these: a fixture built from my own assumptions agrees with my own
+assumptions. Check reference SQL against a real export before trusting it.

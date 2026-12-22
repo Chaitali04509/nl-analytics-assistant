@@ -149,9 +149,10 @@ questions:
     question: What are the 5 most common conditions by number of patients?
     reference_sql: |
       SELECT DESCRIPTION, COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS
+      WHERE DESCRIPTION LIKE '%(disorder)'
       GROUP BY DESCRIPTION ORDER BY n DESC, DESCRIPTION LIMIT 5
     match: unordered
-    risk: distinct patients vs rows
+    risk: distinct patients vs rows; definition (social/administrative findings are not conditions)
   - id: Q21
     category: conditions
     question: What percentage of diabetic patients also have hypertension?
@@ -167,7 +168,7 @@ questions:
     question: How many patients have prediabetes but have never been diagnosed with diabetes?
     reference_sql: |
       SELECT COUNT(DISTINCT PATIENT) AS n FROM CONDITIONS
-      WHERE CODE = '15777000'
+      WHERE CODE = '714628002'
         AND PATIENT NOT IN (SELECT PATIENT FROM CONDITIONS WHERE CODE = '44054006')
     match: scalar
     risk: definition (prediabetes is not diabetes)

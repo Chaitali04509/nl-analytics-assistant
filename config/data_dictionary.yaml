@@ -39,7 +39,7 @@ tables:
       - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
       - {name: ORGANIZATION, type: VARCHAR, description: "FK to ORGANIZATIONS.ID (facility)."}
       - {name: PROVIDER, type: VARCHAR, description: "FK to PROVIDERS.ID (clinician)."}
-      - {name: ENCOUNTERCLASS, type: VARCHAR, description: "Visit type, lowercase: wellness, ambulatory, outpatient, emergency, inpatient, urgentcare. 'ER visit' = 'emergency'; 'hospitalization'/'admission' = 'inpatient'."}
+      - {name: ENCOUNTERCLASS, type: VARCHAR, description: "Visit type, lowercase: wellness, ambulatory, outpatient, emergency, inpatient, urgentcare, virtual, home, snf (skilled nursing), hospice. 'ER visit' = 'emergency'; 'hospitalization'/'admission' = 'inpatient'."}
       - {name: CODE, type: VARCHAR, description: "SNOMED-CT code of the encounter type."}
       - {name: DESCRIPTION, type: VARCHAR, description: "Encounter type description."}
       - {name: BASE_ENCOUNTER_COST, type: NUMBER, description: "Base cost of the encounter itself in USD, excluding medications and procedures."}
@@ -56,7 +56,7 @@ tables:
       - {name: STOP, type: DATE, description: "Resolution date; NULL means the condition is still active."}
       - {name: PATIENT, type: VARCHAR, description: "FK to PATIENTS.ID."}
       - {name: ENCOUNTER, type: VARCHAR, description: "FK to ENCOUNTERS.ID where it was diagnosed."}
-      - {name: CODE, type: VARCHAR, description: "SNOMED-CT code. Common: 44054006 Diabetes mellitus type 2; 15777000 Prediabetes; 59621000 Essential hypertension; 195662009 Acute viral pharyngitis; 444814009 Viral sinusitis; 10509002 Acute bronchitis; 162864005 Body mass index 30+ - obesity; 40055000 Chronic sinusitis; 233678006 Childhood asthma."}
+      - {name: CODE, type: VARCHAR, description: "SNOMED-CT code. Common: 44054006 Diabetes mellitus type 2; 714628002 Prediabetes; 59621000 Essential hypertension; 195662009 Acute viral pharyngitis; 444814009 Viral sinusitis; 10509002 Acute bronchitis; 162864005 Body mass index 30+ - obesity; 40055000 Chronic sinusitis; 233678006 Childhood asthma."}
       - {name: DESCRIPTION, type: VARCHAR, description: "Human-readable condition name, e.g. 'Diabetes mellitus type 2 (disorder)'. Prefer filtering on CODE; DESCRIPTION wording can vary."}
 
   - name: MEDICATIONS
@@ -156,10 +156,12 @@ definitions:
     definition: "Age in whole years as of the snapshot date 2025-01-01, or at DEATHDATE for deceased patients: FLOOR(DATEDIFF(day, BIRTHDATE, COALESCE(DEATHDATE, DATE '2025-01-01')) / 365.25). Do not use DATEDIFF('year', ...): it counts calendar-year boundaries, not birthdays."
   - term: living patient / alive / current patient
     definition: "PATIENTS.DEATHDATE IS NULL. 'Patients' without qualification means all patients, living and deceased."
+  - term: condition / diagnosis (when ranking or listing conditions)
+    definition: "Synthea's CONDITIONS table also holds social and administrative entries such as 'Medication review due (situation)' and 'Full-time employment (finding)'. When ranking or listing 'conditions' or 'diagnoses', include only clinical disorders: DESCRIPTION LIKE '%(disorder)'. Filter by CODE when the question names a specific condition."
   - term: active condition / currently has
     definition: "CONDITIONS.STOP IS NULL. 'Ever diagnosed with' means any row for the code regardless of STOP."
   - term: diabetic patient
-    definition: "Patient with any CONDITIONS row CODE = '44054006' (type 2 diabetes). Prediabetes (15777000) is NOT diabetes."
+    definition: "Patient with any CONDITIONS row CODE = '44054006' (type 2 diabetes). Prediabetes (714628002) is NOT diabetes. Diabetes complications (e.g. 127013003 kidney disorder due to diabetes) are separate codes; they do not make a patient diabetic on their own."
   - term: hypertensive patient
     definition: "Patient with any CONDITIONS row CODE = '59621000' (Essential hypertension)."
   - term: count patients vs count rows
